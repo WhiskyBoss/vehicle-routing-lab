@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>車輛路線問題 Vehicle Routing Lab</title>
+<style>
+:root{--bg:#0f172a;--panel:#1e293b;--panel2:#16213a;--ink:#e2e8f0;--muted:#94a3b8;--acc:#f59e0b;--acc2:#38bdf8;--ok:#4ade80;--line:#334155}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Segoe UI","Noto Sans TC",sans-serif;background:var(--bg);color:var(--ink);line-height:1.55}
+header{padding:20px 16px 8px;max-width:1100px;margin:auto}h1{margin:0;font-size:clamp(1.4rem,4vw,2.1rem)}h1 .en{color:var(--acc);font-size:.62em;display:block;letter-spacing:.04em}
+.sub{color:var(--muted);max-width:760px}main{max-width:1100px;margin:auto;padding:12px 16px 32px;display:grid;gap:14px}
+@media(min-width:860px){main{grid-template-columns:320px 1fr}.wide{grid-column:1/-1}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px}
+.card h2{margin:0 0 10px;font-size:1.05rem;color:var(--acc2)}
+label{display:block;font-size:.88rem;color:var(--muted);margin:10px 0 2px}label b{color:var(--ink);float:right}
+input[type=range]{width:100%;accent-color:var(--acc)}input[type=number],select{width:100%;padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--panel2);color:var(--ink)}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+button{flex:1 1 46%;padding:10px 8px;border:0;border-radius:10px;background:var(--acc);color:#1c1005;font-weight:700;cursor:pointer;font-size:.95rem}
+button.alt{background:var(--panel2);color:var(--ink);border:1px solid var(--line)}button:active{transform:scale(.98)}
+canvas{width:100%;height:auto;display:block;background:#0b1224;border-radius:10px;border:1px solid var(--line)}
+.stats{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}@media(min-width:560px){.stats{grid-template-columns:repeat(4,1fr)}}
+.stat{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px;text-align:center}
+.stat .v{font-size:1.35rem;font-weight:800;color:var(--acc)}.stat .k{font-size:.78rem;color:var(--muted)}
+#status{color:var(--ok);min-height:1.4em;font-size:.92rem}
+#routes{font-family:ui-monospace,Menlo,monospace;font-size:.85rem;white-space:pre-wrap;word-break:break-all;color:var(--muted)}
+code{background:var(--panel2);padding:1px 6px;border-radius:6px;color:var(--acc2)}
+footer{max-width:1100px;margin:auto;padding:0 16px 28px;color:var(--muted);font-size:.82rem;border-top:1px solid var(--line)}
+.tag{display:inline-block;background:#3b2f10;color:var(--acc);border:1px solid var(--acc);border-radius:999px;padding:0 8px;font-size:.75rem}
+</style>
+</head>
+<body>
+<header>
+<h1>車輛路線問題<span class="en">VEHICLE ROUTING LAB — CVRP</span></h1>
+<p class="sub">容量受限車輛路線問題（CVRP）：一座配送中心、多位有需求量的客戶、每台車有容量上限。
+先用 <b>Clarke–Wright 節省法</b>併路線，再用 <b>2-opt / Or-opt / 跨路線交換</b>區域搜尋改良，
+每一步移動都檢查容量可行性。地圖與需求皆為隨機產生的<span class="tag">教學模型 / 範例資料</span>，距離為歐氏距離示意。</p>
+</header>
+<main>
+<section class="card">
+<h2>控制面板</h2>
+<label>客戶數 <b id="vN">18</b></label><input type="range" id="rngN" min="6" max="40" value="18">
+<label>車輛容量 <b id="vCap">30</b></label><input type="range" id="rngCap" min="12" max="60" step="2" value="30">
+<label>隨機種子</label><input type="number" id="inpSeed" value="42">
+<div class="btns">
+<button id="btnGen">產生新實例</button>
+<button id="btnCW" class="alt">① Clarke–Wright</button>
+<button id="btnImprove">② 區域搜尋改良</button>
+<button id="btnExact" class="alt">精確解（n≤10）</button>
+</div>
+<p id="status"></p>
+<h2>目前路線</h2>
+<div id="routes">尚未求解</div>
+</section>
+<section class="card">
+<h2>路線地圖（方塊＝配送中心，圓點大小＝需求量）</h2>
+<canvas id="board" width="720" height="560"></canvas>
+<div class="stats" style="margin-top:12px">
+<div class="stat"><div class="v" id="st1">–</div><div class="k">總距離</div></div>
+<div class="stat"><div class="v" id="st2">–</div><div class="k">使用車輛數</div></div>
+<div class="stat"><div class="v" id="st3">–</div><div class="k">下界（教學）</div></div>
+<div class="stat"><div class="v" id="st4">–</div><div class="k">與下界差距</div></div>
+</div>
+</section>
+<section class="card wide">
+<h2>演算法說明</h2>
+<p><b>節省值</b>：若客戶 i、j 各自往返配送中心，距離為 2d<sub>0i</sub>+2d<sub>0j</sub>；併成一條路線省下
+<code>s(i,j)=d(0,i)+d(0,j)−d(i,j)</code>。Clarke–Wright 將所有節省值由大到小排序，依序嘗試併併：
+只有當 i、j 分屬不同路線、各自位於路線端點、且合併後總需求 ≤ 容量時才併併——容量約束正是這裡最容易出錯的地方。</p>
+<p><b>區域搜尋</b>：2-opt 反轉單一路線片段消除交叉；Or-opt 把長度 1–3 的片段搬到同路線或他路線的別的位置
+（搬到他路線前先驗證目標路線容量）；跨路線交換（swap）互換兩位客戶。採最佳改良（best improvement）迭代到鄰域內無改良為止，
+成本歷史嚴格遞減。客戶數 ≤10 時可用「Held-Karp 子集 DP」求精確最佳解對照啟發法品質。</p>
+<p><b>下界</b>（教學用）：每位客戶在解中連出兩條邊，取每人最便宜的兩條入射邊長總和的一半，
+並與「最遠客戶往返」取大者——是有效下界但通常偏鬆，差距大不代表解差。</p>
+</section>
+</main>
+<footer>
+<p><b>免責聲明</b>：本網站為非營利教育用途的教學示範，所有地圖、客戶位置與需求量皆為隨機產生的範例資料，
+距離為歐氏距離示意，不代表任何真實配送路網或物流成本；演算法結果僅供學習最佳化方法之用，不構成營運或商業決策建議。</p>
+</footer>
+<script>
+"use strict";
+function mulberry32(a){a|=0;return function(){a=a+0x6D2B79F5|0;var t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+function dist(a,b){var dx=a.x-b.x,dy=a.y-b.y;return Math.sqrt(dx*dx+dy*dy);}
+function makeInstance(n,seed,capacity){
+  var rng=mulberry32(seed),customers=[];
+  for(var i=0;i<n;i++)customers.push({x:6+rng()*88,y:6+rng()*88,demand:1+Math.floor(rng()*9)});
+  return {depot:{x:50,y:50},customers:customers,capacity:capacity||30,n:n};
+}
+/* node 0 = depot, node i+1 = customer i */
+function nodeOf(inst,id){return id<0?inst.depot:inst.customers[id];}
+function dBetween(inst,a,b){return dist(nodeOf(inst,a),nodeOf(inst,b));}
+function routeLoad(inst,route){return route.reduce(function(s,i){return s+inst.customers[i].demand;},0);}
+function routeCost(inst,route){
+  if(!route.length)return 0;
+  var c=dBetween(inst,-1,route[0]);
+  for(var k=1;k<route.length;k++)c+=dBetween(inst,route[k-1],route[k]);
+  return c+dBetween(inst,route[route.length-1],-1);
+}
+function solutionCost(inst,routes){return routes.reduce(function(s,r){return s+routeCost(inst,r);},0);}
+function isFeasible(inst,routes){
+  var seen=new Array(inst.n).fill(0);
+  for(var r=0;r<routes.length;r++){
+    if(routeLoad(inst,routes[r])>inst.capacity)return false;
+    for(var k=0;k<routes[r].length;k++){var i=routes[r][k];if(i<0||i>=inst.n||seen[i])return false;seen[i]=1;}
+  }
+  return seen.every(function(v){return v===1;});
+}
+function savingsList(inst){
+  var list=[];
+  for(var i=0;i<inst.n;i++)for(var j=i+1;j<inst.n;j++)
+    list.push({i:i,j:j,s:dBetween(inst,-1,i)+dBetween(inst,-1,j)-dBetween(inst,i,j)});
+  list.sort(function(a,b){return b.s-a.s;});
+  return list;
+}
+function clarkeWright(inst){
+  var routes=inst.customers.map(function(_,i){return [i];});
+  var where=inst.customers.map(function(_,i){return i;});
+  var list=savingsList(inst);
+  for(var t=0;t<list.length;t++){
+    var i=list[t].i,j=list[t].j,ri=where[i],rj=where[j];
+    if(ri===rj)continue;
+    var A=routes[ri],B=routes[rj];
+    var iEnd=(A[0]===i||A[A.length-1]===i),jEnd=(B[0]===j||B[B.length-1]===j);
+    if(!iEnd||!jEnd)continue;
+    if(routeLoad(inst,A)+routeLoad(inst,B)>inst.capacity)continue;
+    if(A[A.length-1]!==i)A.reverse();
+    if(B[0]!==j)B.reverse();
+    var merged=A.concat(B);
+    routes[ri]=merged;routes[rj]=[];
+    merged.forEach(function(c){where[c]=ri;});
+  }
+  return routes.filter(function(r){return r.length;});
+}
+function twoOptRoute(inst,route){
+  var r=route.slice(),improved=true;
+  while(improved){
+    improved=false;
+    for(var a=0;a<r.length-1&&!improved;a++)for(var b=a+1;b<r.length;b++){
+      var cand=r.slice(0,a).concat(r.slice(a,b+1).reverse(),r.slice(b+1));
+      if(routeCost(inst,cand)<routeCost(inst,r)-1e-9){r=cand;improved=true;break;}
+    }
+  }
+  return r;
+}
+/* Or-opt (segment relocate, len 1..3, intra+inter) + inter-route swap.
+   Best-improvement; capacity checked before any inter-route move is accepted. */
+function localSearchStep(inst,routes){
+  var R=routes.length;
+  var costs=routes.map(function(r){return routeCost(inst,r);});
+  var loads=routes.map(function(r){return routeLoad(inst,r);});
+  var total=costs.reduce(function(a,b){return a+b;},0);
+  var best=null,bestCost=total;
+  function consider(cand,newTotal){
+    if(newTotal<bestCost-1e-9){bestCost=newTotal;best=cand.filter(function(r){return r.length;});}
+  }
+  for(var a=0;a<R;a++)for(var len=1;len<=3;len++)for(var s0=0;s0+len<=routes[a].length;s0++){
+    var seg=routes[a].slice(s0,s0+len),rest=routes[a].slice(0,s0).concat(routes[a].slice(s0+len));
+    var segLoad=routeLoad(inst,seg),restCost=routeCost(inst,rest);
+    for(var b=0;b<R;b++){
+      if(b!==a&&loads[b]+segLoad>inst.capacity)continue;
+      var target=(b===a)?rest:routes[b];
+      for(var p0=0;p0<=target.length;p0++){
+        if(b===a&&p0===s0)continue;
+        for(var rev=0;rev<(len>1?2:1);rev++){
+          var piece=rev?seg.slice().reverse():seg;
+          var newB=target.slice(0,p0).concat(piece,target.slice(p0));
+          var cand=routes.map(function(r){return r.slice();});
+          cand[a]=rest;cand[b]=newB;
+          var nt=(b===a)?total-costs[a]+routeCost(inst,newB)
+                         :total-costs[a]-costs[b]+restCost+routeCost(inst,newB);
+          consider(cand,nt);
+        }
+      }
+    }
+  }
+  for(var x=0;x<R;x++)for(var y=x+1;y<R;y++)
+    for(var u=0;u<routes[x].length;u++)for(var v=0;v<routes[y].length;v++){
+      var du=inst.customers[routes[x][u]].demand,dv=inst.customers[routes[y][v]].demand;
+      if(loads[x]-du+dv>inst.capacity||loads[y]-dv+du>inst.capacity)continue;
+      var cand3=routes.map(function(r){return r.slice();});
+      var tmp=cand3[x][u];cand3[x][u]=cand3[y][v];cand3[y][v]=tmp;
+      consider(cand3,total-costs[x]-costs[y]+routeCost(inst,cand3[x])+routeCost(inst,cand3[y]));
+    }
+  return best;
+}
+function improve(inst,routes){
+  var cur=routes.map(function(r){return twoOptRoute(inst,r);});
+  var history=[solutionCost(inst,cur)];
+  for(var iter=0;iter<200;iter++){
+    var next=localSearchStep(inst,cur);
+    if(!next)break;
+    cur=next.map(function(r){return twoOptRoute(inst,r);});
+    history.push(solutionCost(inst,cur));
+  }
+  return {routes:cur,cost:solutionCost(inst,cur),history:history};
+}
+function lowerBound(inst){
+  var sum=0,maxDepot=0;
+  for(var i=0;i<inst.n;i++){
+    var ds=[dBetween(inst,-1,i)];
+    for(var j=0;j<inst.n;j++)if(j!==i)ds.push(dBetween(inst,i,j));
+    ds.sort(function(a,b){return a-b;});
+    sum+=ds[0]+ds[1];
+    maxDepot=Math.max(maxDepot,dBetween(inst,-1,i));
+  }
+  return Math.max(sum/2,2*maxDepot);
+}
+function minVehicles(inst){
+  var tot=inst.customers.reduce(function(s,c){return s+c.demand;},0);
+  return Math.ceil(tot/inst.capacity);
+}
+/* Exact: enumerate permutations, split into capacity-feasible routes by DP. n<=10. */
+function exactOptimal(inst){
+  if(inst.n>10)throw new Error("exactOptimal: n must be <= 10");
+  var n=inst.n,N=1<<n,mask,last,prev;
+  var load=new Array(N).fill(0);
+  for(mask=1;mask<N;mask++){var lsb=mask&-mask,bit=Math.log2(lsb);
+    load[mask]=load[mask^lsb]+inst.customers[bit].demand;}
+  /* Held-Karp: dp[mask][last] = cheapest depot->...->last visiting exactly mask */
+  var dp=[],par=[];
+  for(mask=0;mask<N;mask++){dp.push(new Array(n).fill(Infinity));par.push(new Array(n).fill(-1));}
+  for(last=0;last<n;last++)dp[1<<last][last]=dBetween(inst,-1,last);
+  for(mask=1;mask<N;mask++)for(last=0;last<n;last++){
+    if(!(mask&(1<<last))||dp[mask][last]===Infinity)continue;
+    for(var nxt=0;nxt<n;nxt++){
+      if(mask&(1<<nxt))continue;
+      var nm=mask|(1<<nxt),c=dp[mask][last]+dBetween(inst,last,nxt);
+      if(c<dp[nm][nxt]){dp[nm][nxt]=c;par[nm][nxt]=last;}
+    }
+  }
+  var routeBest=new Array(N).fill(Infinity),routeLast=new Array(N).fill(-1);
+  for(mask=1;mask<N;mask++){
+    if(load[mask]>inst.capacity)continue;
+    for(last=0;last<n;last++){
+      if(!(mask&(1<<last)))continue;
+      var c2=dp[mask][last]+dBetween(inst,last,-1);
+      if(c2<routeBest[mask]){routeBest[mask]=c2;routeLast[mask]=last;}
+    }
+  }
+  var f=new Array(N).fill(Infinity),choice=new Array(N).fill(0);
+  f[0]=0;
+  for(mask=1;mask<N;mask++){
+    for(var sub=mask;sub;sub=(sub-1)&mask){
+      if(routeBest[sub]===Infinity)continue;
+      var c3=f[mask^sub]+routeBest[sub];
+      if(c3<f[mask]){f[mask]=c3;choice[mask]=sub;}
+    }
+  }
+  var routes=[],rest=N-1;
+  while(rest){
+    var sub2=choice[rest],route=[],cur=routeLast[sub2],m2=sub2;
+    while(cur!==-1){route.unshift(cur);var p2=par[m2][cur];m2^=(1<<cur);cur=p2;}
+    routes.push(route);rest^=sub2;
+  }
+  return {cost:f[N-1],routes:routes};
+}
+/* ---------- UI ---------- */
+var COLORS=["#f59e0b","#38bdf8","#4ade80","#f472b6","#a78bfa","#facc15","#34d399","#fb7185","#60a5fa","#e879f9"];
+var state={inst:null,routes:null,stage:"none"};
+function $(id){return document.getElementById(id);}
+function draw(){
+  var cv=$("board");if(!cv)return;
+  var ctx=null;try{ctx=cv.getContext("2d");}catch(e){ctx=null;}
+  if(!ctx||!state.inst)return;
+  var W=cv.width,H=cv.height,inst=state.inst;
+  ctx.clearRect(0,0,W,H);
+  function X(x){return x/100*W;}function Y(y){return y/100*H;}
+  ctx.strokeStyle="#1e293b";ctx.lineWidth=1;
+  for(var g=0;g<=100;g+=20){ctx.beginPath();ctx.moveTo(X(g),0);ctx.lineTo(X(g),H);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(0,Y(g));ctx.lineTo(W,Y(g));ctx.stroke();}
+  if(state.routes)state.routes.forEach(function(r,ri){
+    ctx.strokeStyle=COLORS[ri%COLORS.length];ctx.lineWidth=2.2;ctx.beginPath();
+    ctx.moveTo(X(inst.depot.x),Y(inst.depot.y));
+    r.forEach(function(i){ctx.lineTo(X(inst.customers[i].x),Y(inst.customers[i].y));});
+    ctx.lineTo(X(inst.depot.x),Y(inst.depot.y));ctx.stroke();
+  });
+  inst.customers.forEach(function(c,i){
+    ctx.fillStyle="#e2e8f0";ctx.beginPath();
+    ctx.arc(X(c.x),Y(c.y),3+c.demand*0.7,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle="#0f172a";ctx.font="bold 9px sans-serif";ctx.textAlign="center";
+    ctx.fillText(String(c.demand),X(c.x),Y(c.y)+3);
+  });
+  ctx.fillStyle="#f59e0b";ctx.fillRect(X(inst.depot.x)-8,Y(inst.depot.y)-8,16,16);
+  ctx.fillStyle="#0f172a";ctx.font="bold 11px sans-serif";ctx.textAlign="center";
+  ctx.fillText("倉",X(inst.depot.x),Y(inst.depot.y)+4);
+}
+function refresh(msg){
+  var inst=state.inst,lb=lowerBound(inst);
+  $("st3").textContent=lb.toFixed(1);
+  if(state.routes){
+    var cost=solutionCost(inst,state.routes);
+    $("st1").textContent=cost.toFixed(1);
+    $("st2").textContent=state.routes.length+"（下限 "+minVehicles(inst)+"）";
+    $("st4").textContent="+"+((cost/lb-1)*100).toFixed(1)+"%";
+    $("routes").textContent=state.routes.map(function(r,ri){
+      return "車"+(ri+1)+" 載重 "+routeLoad(inst,r)+"/"+inst.capacity+" 距離 "+routeCost(inst,r).toFixed(1)+
+        "\n  倉 → "+r.map(function(i){return "#"+(i+1);}).join(" → ")+" → 倉";
+    }).join("\n");
+  }else{$("st1").textContent="–";$("st2").textContent="–";$("st4").textContent="–";$("routes").textContent="尚未求解";}
+  if(msg)$("status").textContent=msg;
+  draw();
+}
+function generate(){
+  var n=parseInt($("rngN").value,10),cap=parseInt($("rngCap").value,10);
+  var seed=parseInt($("inpSeed").value,10)||0;
+  state.inst=makeInstance(n,seed,cap);state.routes=null;state.stage="none";
+  refresh("已產生 "+n+" 位客戶、容量 "+cap+" 的範例實例（種子 "+seed+"）。");
+}
+function runCW(){
+  if(!state.inst)generate();
+  state.routes=clarkeWright(state.inst);state.stage="cw";
+  refresh("Clarke–Wright 完成："+state.routes.length+" 條路線，總距離 "+solutionCost(state.inst,state.routes).toFixed(1)+"。");
+}
+function runImprove(){
+  if(!state.routes)runCW();
+  var before=solutionCost(state.inst,state.routes);
+  var res=improve(state.inst,state.routes);
+  state.routes=res.routes;state.stage="improved";
+  refresh("區域搜尋完成："+before.toFixed(1)+" → "+res.cost.toFixed(1)+
+    "（改良 "+(before-res.cost).toFixed(1)+"，"+(res.history.length-1)+" 步接受移動）。");
+}
+function runExact(){
+  if(!state.inst)generate();
+  if(state.inst.n>10){refresh("精確解僅支援客戶數 ≤ 10，請調小客戶數後重新產生。");return;}
+  var ex=exactOptimal(state.inst);
+  state.routes=ex.routes;state.stage="exact";
+  refresh("精確最佳解：總距離 "+ex.cost.toFixed(1)+"，"+ex.routes.length+" 條路線。");
+}
+function bind(){
+  $("rngN").addEventListener("input",function(){$("vN").textContent=this.value;});
+  $("rngCap").addEventListener("input",function(){$("vCap").textContent=this.value;});
+  $("btnGen").addEventListener("click",generate);
+  $("btnCW").addEventListener("click",runCW);
+  $("btnImprove").addEventListener("click",runImprove);
+  $("btnExact").addEventListener("click",runExact);
+  generate();
+}
+if(document.getElementById("btnGen"))bind();else document.addEventListener("DOMContentLoaded",bind);
+window.__app={mulberry32:mulberry32,makeInstance:makeInstance,routeCost:routeCost,routeLoad:routeLoad,
+  solutionCost:solutionCost,isFeasible:isFeasible,savingsList:savingsList,clarkeWright:clarkeWright,
+  twoOptRoute:twoOptRoute,localSearchStep:localSearchStep,improve:improve,lowerBound:lowerBound,
+  minVehicles:minVehicles,exactOptimal:exactOptimal,getState:function(){return state;}};
+</script>
+</body>
+</html>
